@@ -390,6 +390,8 @@ public:
 	void LinkEAS(int32 LocalUserNum, EOS_ContinuanceToken Token);
 	void AutoRefreshConnectLogin(const EOS_Connect_AuthExpirationCallbackInfo* Data);
 	bool ConnectLoginNoEAS(int32 LocalUserNum);
+	// UE5.7 PATCH: Device ID login fallback when no platform OSS is present
+	void CreateDeviceIdAndConnectLogin(int32 LocalUserNum);
 
 	void FullLoginCallback(int32 LocalUserNum, EOS_EpicAccountId AccountId, EOS_ProductUserId UserId);
 	void FriendStatusChanged(const EOS_Friends_OnFriendsUpdateInfo* Data);

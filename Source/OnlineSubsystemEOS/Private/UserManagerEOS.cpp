@@ -1173,6 +1173,15 @@ void FUserManagerEOS::CallEOSConnectLogin(int32 LocalUserNum, const FOnlineAccou
 
 bool FUserManagerEOS::ConnectLoginNoEAS(int32 LocalUserNum)
 {
+	// UE5.7 PATCH BEGIN: Device ID login fallback when no platform OSS is available
+	if (GetPlatformOSS() == nullptr)
+	{
+		UE_LOG_ONLINE(Log, TEXT("ConnectLoginNoEAS: No platform OSS, using Device ID login"));
+		CreateDeviceIdAndConnectLogin(LocalUserNum);
+		return true;
+	}
+	// UE5.7 PATCH END
+
 	GetPlatformAuthToken(LocalUserNum,
 		FOnGetLinkedAccountAuthTokenCompleteDelegate::CreateLambda([this, WeakThis = AsWeak()](int32 LocalUserNum, bool bWasSuccessful, const FExternalAuthToken& AuthToken)
 			{
@@ -1195,6 +1204,73 @@ bool FUserManagerEOS::ConnectLoginNoEAS(int32 LocalUserNum)
 
 	return true;
 }
+
+// UE5.7 PATCH BEGIN: Device ID login when no platform OSS is present
+// ---------------------------------------------------------------------------
+// Creates (or reuses) an EOS Device ID, then performs EOS_Connect_Login with
+// EOS_ECT_DEVICEID_ACCESS_TOKEN.  Routes through FullLoginCallback / CreateConnectedLogin
+// exactly like the normal ConnectLoginNoEAS platform-auth flow.
+// ---------------------------------------------------------------------------
+typedef TEOSCallback<EOS_Connect_OnCreateDeviceIdCallback, EOS_Connect_CreateDeviceIdCallbackInfo, FUserManagerEOS> FCreateDeviceIdCallback;
+
+void FUserManagerEOS::CreateDeviceIdAndConnectLogin(int32 LocalUserNum)
+{
+	EOS_Connect_CreateDeviceIdOptions CreateOptions = {};
+	CreateOptions.ApiVersion = EOS_CONNECT_CREATEDEVICEID_API_LATEST;
+	CreateOptions.DeviceModel = "PC Windows";
+
+	FCreateDeviceIdCallback* CallbackObj = new FCreateDeviceIdCallback(AsWeak());
+	CallbackObj->CallbackLambda = [this, LocalUserNum](const EOS_Connect_CreateDeviceIdCallbackInfo* Data)
+		{
+			// EOS_DuplicateNotAllowed means a Device ID already exists on this device — that is fine.
+			if (Data->ResultCode != EOS_EResult::EOS_Success && Data->ResultCode != EOS_EResult::EOS_DuplicateNotAllowed)
+			{
+				const FString ErrorString = FString::Printf(TEXT("CreateDeviceIdAndConnectLogin(%d): EOS_Connect_CreateDeviceId failed (%s)"), LocalUserNum, *LexToString(Data->ResultCode));
+				UE_LOG_ONLINE(Warning, TEXT("%s"), *ErrorString);
+				RemoveLocalUser(LocalUserNum);
+				TriggerOnLoginCompleteDelegates(LocalUserNum, false, *FUniqueNetIdEOS::EmptyId(), ErrorString);
+				return;
+			}
+
+			// Device ID exists (new or pre-existing). Now login with it.
+			EOS_Connect_Credentials Credentials = {};
+			Credentials.ApiVersion = EOS_CONNECT_CREDENTIALS_API_LATEST;
+			Credentials.Type = EOS_EExternalCredentialType::EOS_ECT_DEVICEID_ACCESS_TOKEN;
+			Credentials.Token = nullptr; // Must be null for DEVICEID_ACCESS_TOKEN
+
+			EOS_Connect_LoginOptions LoginOptions = {};
+			LoginOptions.ApiVersion = EOS_CONNECT_LOGIN_API_LATEST;
+			LoginOptions.Credentials = &Credentials;
+			LoginOptions.UserLoginInfo = nullptr;
+
+			FConnectLoginCallback* LoginCallbackObj = new FConnectLoginCallback(AsWeak());
+			LoginCallbackObj->CallbackLambda = [this, LocalUserNum](const EOS_Connect_LoginCallbackInfo* LoginData)
+				{
+					if (LoginData->ResultCode == EOS_EResult::EOS_Success)
+					{
+						// Existing Device ID mapping — proceed to full login
+						FullLoginCallback(LocalUserNum, nullptr, LoginData->LocalUserId);
+					}
+					else if (LoginData->ResultCode == EOS_EResult::EOS_InvalidUser)
+					{
+						// New device — create the EOS Connect user record from the continuance token
+						CreateConnectedLogin(LocalUserNum, nullptr, LoginData->ContinuanceToken);
+					}
+					else
+					{
+						const FString ErrorString = FString::Printf(TEXT("CreateDeviceIdAndConnectLogin(%d): EOS_Connect_Login failed (%s)"), LocalUserNum, *LexToString(LoginData->ResultCode));
+						UE_LOG_ONLINE(Warning, TEXT("%s"), *ErrorString);
+						RemoveLocalUser(LocalUserNum);
+						TriggerOnLoginCompleteDelegates(LocalUserNum, false, *FUniqueNetIdEOS::EmptyId(), ErrorString);
+					}
+				};
+
+			EOS_Connect_Login(EOSSubsystem->ConnectHandle, &LoginOptions, LoginCallbackObj, LoginCallbackObj->GetCallbackPtr());
+		};
+
+	EOS_Connect_CreateDeviceId(EOSSubsystem->ConnectHandle, &CreateOptions, CallbackObj, CallbackObj->GetCallbackPtr());
+}
+// UE5.7 PATCH END
 
 bool FUserManagerEOS::ConnectLoginEAS(int32 LocalUserNum, EOS_EpicAccountId AccountId)
 {
