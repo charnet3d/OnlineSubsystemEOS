@@ -1173,12 +1173,17 @@ void FUserManagerEOS::CallEOSConnectLogin(int32 LocalUserNum, const FOnlineAccou
 
 bool FUserManagerEOS::ConnectLoginNoEAS(int32 LocalUserNum)
 {
-	// UE5.7 PATCH BEGIN: Device ID login fallback when no platform OSS is available
-	if (GetPlatformOSS() == nullptr)
+	// UE5.7 PATCH BEGIN: Device ID login fallback when no usable platform OSS
 	{
-		UE_LOG_ONLINE(Log, TEXT("ConnectLoginNoEAS: No platform OSS, using Device ID login"));
-		CreateDeviceIdAndConnectLogin(LocalUserNum);
-		return true;
+		IOnlineSubsystem* PlatformOSS = GetPlatformOSS();
+		const bool bNoUsablePlatformOSS = (PlatformOSS == nullptr) ||
+			(PlatformOSS->GetSubsystemName() == STEAM_SUBSYSTEM && !PlatformOSS->IsEnabled());
+		if (bNoUsablePlatformOSS)
+		{
+			UE_LOG_ONLINE(Log, TEXT("ConnectLoginNoEAS: No usable platform OSS, using Device ID login"));
+			CreateDeviceIdAndConnectLogin(LocalUserNum);
+			return true;
+		}
 	}
 	// UE5.7 PATCH END
 
