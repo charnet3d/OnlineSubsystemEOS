@@ -1243,10 +1243,14 @@ void FUserManagerEOS::CreateDeviceIdAndConnectLogin(int32 LocalUserNum)
 			Credentials.Type = EOS_EExternalCredentialType::EOS_ECT_DEVICEID_ACCESS_TOKEN;
 			Credentials.Token = nullptr; // Must be null for DEVICEID_ACCESS_TOKEN
 
+			EOS_Connect_UserLoginInfo UserLoginInfo = {};
+			UserLoginInfo.ApiVersion = EOS_CONNECT_USERLOGININFO_API_LATEST;
+			UserLoginInfo.DisplayName = "Player"; // Required for EOS_ECT_DEVICEID_ACCESS_TOKEN
+
 			EOS_Connect_LoginOptions LoginOptions = {};
 			LoginOptions.ApiVersion = EOS_CONNECT_LOGIN_API_LATEST;
 			LoginOptions.Credentials = &Credentials;
-			LoginOptions.UserLoginInfo = nullptr;
+			LoginOptions.UserLoginInfo = &UserLoginInfo;
 
 			FConnectLoginCallback* LoginCallbackObj = new FConnectLoginCallback(AsWeak());
 			LoginCallbackObj->CallbackLambda = [this, LocalUserNum](const EOS_Connect_LoginCallbackInfo* LoginData)
